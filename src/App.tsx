@@ -3,11 +3,11 @@ import type { DragEvent } from 'react';
 import { displayFileName } from './file-name.js';
 import { exportLabels, inspectPdf, makeCalibrationPdf } from './pdf-engine.js';
 import { moveToPosition, positionSheetCount, POSITIONS_PER_SHEET, resolvePositions } from './placement.js';
+import { restoreSettings, SETTINGS_KEY } from './settings.js';
 import { SheetPreview } from './SheetPreview.js';
-import { DEFAULT_SETTINGS, type SheetSettings } from './types.js';
+import type { SheetSettings } from './types.js';
 import { appendQueue, editQueue, EMPTY_QUEUE, MAX_QUEUE_LABELS, MAX_QUEUE_MIB, validOffset, type QueueAction } from './ui-state.js';
 
-const STORAGE_KEY = 'folha-ctt.settings.v1';
 const MAX_FILES = 100;
 const MAX_FILE_MIB = 50;
 const MEBIBYTE = 1024 * 1024;
@@ -16,22 +16,21 @@ type Activity = 'import' | 'export';
 type ExportKind = 'download' | 'print' | 'calibration';
 type OperationStatus = { message: string; fraction?: number; isError?: boolean };
 
-function restoreSettings(): SheetSettings {
-  try {
-    const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null') as unknown;
-    if (stored && typeof stored === 'object') {
-      const { layout, startSlot, offsetXmm, offsetYmm } = stored as Partial<SheetSettings>;
-      return {
-        layout: layout === 'wide' ? 'wide' : DEFAULT_SETTINGS.layout,
-        startSlot: startSlot === 1 || startSlot === 2 ? startSlot : DEFAULT_SETTINGS.startSlot,
-        offsetXmm: validOffset(offsetXmm) ? offsetXmm : DEFAULT_SETTINGS.offsetXmm,
-        offsetYmm: validOffset(offsetYmm) ? offsetYmm : DEFAULT_SETTINGS.offsetYmm,
-      };
-    }
-  } catch {
-    // O navegador pode restringir o armazenamento local.
-  }
-  return DEFAULT_SETTINGS;
+const icons = {
+  sheet: 'M6 3.5h8l4 4v13H6z M14 3.5v4h4 M9 11h6 M9 14h6 M9 17h6',
+  plus: 'M12 5v14 M5 12h14',
+  print: 'M7 8V4h10v4 M7 17H4V9h16v8h-3 M7 14h10v6H7z M16.5 11.5h.5',
+  save: 'M12 3.5v11 M8 10.5l4 4 4-4 M5 15.5v4h14v-4',
+  up: 'M12 19V5 M7 10l5-5 5 5',
+  down: 'M12 5v14 M7 14l5 5 5-5',
+  remove: 'M7 7l10 10 M17 7 7 17',
+  chevron: 'm8 10 4 4 4-4',
+};
+
+function Icon({ name }: { name: keyof typeof icons }) {
+  return <svg className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d={icons[name]} />
+  </svg>;
 }
 
 function countText(count: number, singular: string, plural: string): string {
@@ -46,12 +45,12 @@ function progressFraction(current: number, total: number) {
   return total > 0 ? Math.min(1, Math.max(0, current / total)) : 0;
 }
 
-function Status({ status, label }: { status?: OperationStatus; label: string }) {
+function Status({ status, label, visuallyHidden = false }: { status?: OperationStatus; label: string; visuallyHidden?: boolean }) {
   return <div className={`wrap-anywhere text-sm ${status?.isError ? 'text-[#8a3026]' : 'text-muted'}`}>
     {status?.fraction !== undefined && (
       <progress className="mt-3 mb-1 block h-2 w-full accent-teal" aria-label={label} max={1} value={status.fraction} />
     )}
-    <p className={status?.message ? 'mt-2' : 'sr-only'} role="status" aria-live="polite" aria-atomic="true">{status?.message}</p>
+    <p className={status?.message && !visuallyHidden ? 'mt-2' : 'sr-only'} role="status" aria-live="polite" aria-atomic="true">{status?.message}</p>
   </div>;
 }
 
@@ -110,7 +109,7 @@ export function App() {
   useEffect(() => {
     if (!settings) return;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
     } catch {
       // As configurações continuam disponíveis nesta sessão.
     }
@@ -343,143 +342,146 @@ export function App() {
   }
 
   return <>
-    <header className="bg-[#102b38] text-white">
-      <div className="shell flex min-h-[4.1rem] items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 text-lg font-bold tracking-tight">
-          <span className="grid size-7 content-center justify-items-center gap-[3px] rounded-md bg-[#adedd5]" aria-hidden="true">
-            {[0, 1, 2].map((line) => <i key={line} className="h-0.5 w-3.5 rounded-full bg-[#153c37]" />)}
-          </span>
+    <header className="site-header">
+      <div className="shell flex min-h-14 items-center">
+        <div className="brand">
+          <span className="brand-mark"><Icon name="sheet" /></span>
           Folha CTT
         </div>
-        <span className="flex items-center gap-2 text-sm font-medium text-[#dcf4ea]"><span className="size-2 rounded-full bg-[#9ce8ca]" aria-hidden="true" />Processamento local</span>
       </div>
     </header>
 
-    <main className="shell">
-      <div className="pt-7 pb-5 sm:pt-10 sm:pb-7">
-        <h1 className="text-[clamp(2.15rem,5vw,3.65rem)] leading-[1.06] font-extrabold tracking-[-.06em]">Etiquetas, prontas.</h1>
-        <p className="mt-3 text-base text-muted sm:text-lg">Reúna os seus PDFs de Correio Registado e imprima até três etiquetas por folha A4.</p>
-      </div>
+    <main className="shell workspace">
+      <section className="queue-panel" aria-labelledby="queue-title">
+        <div className="queue-heading">
+          <h2 id="queue-title">Etiquetas</h2>
+          {labels.length > 0 && <button type="button" className="text-action" onClick={clearQueue} disabled={Boolean(activity)}>Limpar fila</button>}
+        </div>
+        <div className="file-drop" data-dragging={dragging || undefined}
+          onDragEnter={onDragEnter} onDragLeave={onDragLeave} onDragOver={onDragOver} onDrop={onDrop}>
+          <button ref={addButton} type="button" className="file-button" aria-label="Adicionar PDFs" aria-describedby="drop-help"
+            disabled={Boolean(activity)} onClick={() => fileInput.current?.click()}>
+            <span className="file-button-icon"><Icon name="plus" /></span>
+            <span className="min-w-0">
+              <strong className="block font-semibold">Adicionar PDFs</strong>
+              <span id="drop-help" className="block text-xs text-muted">ou arraste os ficheiros aqui</span>
+            </span>
+          </button>
+          <input ref={fileInput} type="file" accept=".pdf,application/pdf" multiple hidden disabled={Boolean(activity)} onChange={(event) => {
+            const files = Array.from(event.currentTarget.files ?? []);
+            event.currentTarget.value = '';
+            void importFiles(files);
+          }} />
+        </div>
+        <Status status={importStatus} visuallyHidden={Boolean(labels.length && !warnings.length && importStatus?.fraction === undefined)}
+          label="Progresso da importação" />
+        {warnings.length > 0 && <details ref={warningBox} className="notice mt-3" open>
+          <summary className="font-semibold">Avisos da importação ({warnings.length})</summary>
+          <ul className="mt-1 max-h-44 list-disc overflow-auto ps-5 wrap-anywhere">
+            {warnings.map((warning, index) => <li key={index}>{warning}</li>)}
+          </ul>
+        </details>}
+        {labels.length > 0 && <ol ref={queueList} aria-label="Ordem da fila" className="queue-list">
+          {labels.map((label, index) => {
+            const fileName = displayFileName(label.fileName);
+            return <li key={label.trackingCode} className="queue-row">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold tabular-nums">{label.trackingCode}</p>
+                <p className="truncate text-xs text-muted" title={fileName}>{fileName} · p. {label.pageIndex + 1}</p>
+                <p className="mt-0.5 text-xs text-muted">Folha {Math.floor(positions[index] / POSITIONS_PER_SHEET) + 1} · Posição {positions[index] % POSITIONS_PER_SHEET + 1}</p>
+              </div>
+              <div className="flex items-center gap-0.5">
+                {([
+                  ['up', 'Subir', index === 0],
+                  ['down', 'Descer', index === labels.length - 1],
+                  ['remove', 'Remover', false],
+                ] as const).map(([action, name, atBoundary]) => (
+                  <button key={action} type="button" data-action={action} aria-label={name + ' ' + label.trackingCode} title={name + ' ' + label.trackingCode}
+                    className="queue-action" disabled={Boolean(activity) || atBoundary} onClick={() => changeQueue(index, action)}><Icon name={action} /></button>
+                ))}
+              </div>
+            </li>;
+          })}
+        </ol>}
+        <p className="queue-count" role="status" aria-live="polite" aria-atomic="true">
+          {countText(labels.length, 'etiqueta', 'etiquetas')}{sheets > 0 && ' · ' + countText(sheets, 'folha', 'folhas')}
+        </p>
+      </section>
 
-      <div className="grid items-start gap-5 md:grid-cols-[minmax(0,.95fr)_minmax(0,1.05fr)]">
-        <div className="grid min-w-0 gap-5">
-          <section className="panel" aria-labelledby="queue-title">
-            <div className="mb-4 flex min-h-7 items-center justify-between gap-3">
-              <h2 id="queue-title">Fila de etiquetas</h2>
-              <button type="button" className="text-action" onClick={clearQueue} disabled={Boolean(activity) || labels.length === 0}>Limpar fila</button>
-            </div>
-            <div className={`grid justify-items-center gap-1 rounded-xl border border-dashed p-4 text-center ${dragging ? 'border-teal bg-[#def1e7] outline-2 outline-offset-2 outline-[#11795f]' : 'border-[#7eaaa0] bg-[#f3f9f6]'}`}
-              onDragEnter={onDragEnter} onDragLeave={onDragLeave} onDragOver={onDragOver} onDrop={onDrop}>
-              <span className="mb-0.5 grid size-[2.1rem] place-items-center rounded-lg bg-[#ddf1e7] text-xl leading-none font-bold text-teal" aria-hidden="true">↑</span>
-              <strong>Arraste os PDFs para aqui</strong>
-              <p id="drop-help" className="text-sm text-muted">Correio Registado · Pago online</p>
-              <button ref={addButton} type="button" className="control control-secondary mt-2" aria-describedby="drop-help" disabled={Boolean(activity)} onClick={() => fileInput.current?.click()}>Adicionar PDFs</button>
-              <input ref={fileInput} type="file" accept=".pdf,application/pdf" multiple hidden disabled={Boolean(activity)} onChange={(event) => {
-                const files = Array.from(event.currentTarget.files ?? []);
-                event.currentTarget.value = '';
-                void importFiles(files);
-              }} />
-            </div>
-            <Status status={importStatus} label="Progresso da importação" />
-            {warnings.length > 0 && <details ref={warningBox} className="notice mt-3" open>
-              <summary className="font-semibold">Avisos da importação ({warnings.length})</summary>
-              <ul className="mt-1 max-h-44 list-disc overflow-auto ps-5 wrap-anywhere">
-                {warnings.map((warning, index) => <li key={index}>{warning}</li>)}
-              </ul>
-            </details>}
-            {labels.length === 0 ? <p className="mt-3 text-sm text-muted">As etiquetas importadas aparecem aqui.</p> : (
-              <ol ref={queueList} aria-label="Ordem da fila" className="-mx-1 mt-2 grid max-h-[22rem] gap-1.5 overflow-auto p-1">
-                {labels.map((label, index) => <li key={label.trackingCode} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-lg border border-line bg-[#f8fbfa] py-1.5 pr-2 pl-2.5">
-                  <div className="wrap-anywhere">
-                    <p className="text-sm font-bold tabular-nums">{label.trackingCode}</p>
-                    <p className="text-sm text-muted">Folha {Math.floor(positions[index] / POSITIONS_PER_SHEET) + 1} · Posição {positions[index] % POSITIONS_PER_SHEET + 1}</p>
-                    <p className="text-sm text-muted">{displayFileName(label.fileName)} · p. {label.pageIndex + 1}</p>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    {([
-                      ['up', '↑', 'Subir', index === 0],
-                      ['down', '↓', 'Descer', index === labels.length - 1],
-                      ['remove', '×', 'Remover', false],
-                    ] as const).map(([action, symbol, name, atBoundary]) => (
-                      <button key={action} type="button" data-action={action} aria-label={`${name} ${label.trackingCode}`} title={`${name} ${label.trackingCode}`}
-                        className={`queue-action ${action === 'remove' ? 'text-[#8a3026] enabled:hover:bg-[#faeae7]' : ''}`}
-                        disabled={Boolean(activity) || atBoundary} onClick={() => changeQueue(index, action)}>{symbol}</button>
-                    ))}
-                  </div>
-                </li>)}
-              </ol>
-            )}
-            <p className="mt-3 font-semibold text-[#25414b] tabular-nums" role="status" aria-live="polite" aria-atomic="true">
-              {countText(labels.length, 'etiqueta', 'etiquetas')} · {countText(sheets, 'folha', 'folhas')}
-            </p>
-          </section>
+      <section className="preview-panel" aria-labelledby="preview-title">
+        <div className="print-toolbar">
+          <div>
+            <h1 id="preview-title" className="text-xl leading-tight font-semibold tracking-tight sm:text-2xl">Folha de impressão</h1>
+            <p className="mt-0.5 text-xs text-muted">A4 · Tamanho real (100%)</p>
+          </div>
+          <div className="print-actions">
+            <button type="button" className="control control-secondary" disabled={exportDisabled} onClick={() => void prepareExport('download')}>
+              <Icon name="save" />Guardar PDF
+            </button>
+            <button type="button" className="control control-primary" disabled={exportDisabled} onClick={() => void prepareExport('print')}>
+              <Icon name="print" />Imprimir
+            </button>
+          </div>
+        </div>
+        <Status status={exportStatus} label="Progresso da preparação do PDF" />
+        <SheetPreview queue={queue} settings={settings} pageIndex={pageIndex} sheetCount={sheets} selectedCode={selectedCode}
+          importing={activity === 'import'} disabled={Boolean(activity)} onPageChange={setPageIndex} onPositionClick={choosePosition}
+          onPositionDrop={moveLabel} onCancel={() => setSelectedCode(undefined)} />
+      </section>
 
-          <section className="panel" aria-labelledby="settings-title">
-            <h2 id="settings-title" className="mb-4">Configuração da folha</h2>
-            <fieldset disabled={Boolean(activity)} onChange={() => setExportStatus(undefined)}>
-              <legend className="sr-only">Configuração da folha</legend>
-              <div className="grid grid-cols-1 gap-3 min-[26rem]:grid-cols-2">
-                <label className="field">Formato da etiqueta
-                  <select value={layout} onChange={(event) => setLayout(event.target.value === 'wide' ? 'wide' : 'original')}>
-                    <option value="original">Original CTT</option>
-                    <option value="wide">Largo — experimental</option>
-                  </select>
-                </label>
-                <label className="field">Início da disposição automática
-                  <select value={startSlot} onChange={(event) => arrangeQueue(event.target.value === '2' ? 2 : event.target.value === '1' ? 1 : 0)}>
-                    <option value="0">1 · Em cima</option>
-                    <option value="1">2 · Ao centro</option>
-                    <option value="2">3 · Em baixo</option>
-                  </select>
-                </label>
-                <label className="field">Ajuste horizontal (mm)
+      <aside className="utility-panel" aria-label="Ajustes e ajuda">
+        <details className="utility-disclosure">
+          <summary>
+            <span>Ajustes de impressão{!settings && <span className="ml-1.5 text-xs text-[#8a3026]">· Corrigir</span>}</span>
+            <Icon name="chevron" />
+          </summary>
+          <fieldset className="utility-content" disabled={Boolean(activity)} onChange={() => setExportStatus(undefined)}>
+            <legend className="sr-only">Ajustes de impressão</legend>
+            <div className="grid gap-3">
+              <label className="field">Formato da etiqueta
+                <select value={layout} onChange={(event) => setLayout(event.target.value === 'original' ? 'original' : 'wide')}>
+                  <option value="wide">Largo</option>
+                  <option value="original">Original CTT</option>
+                </select>
+              </label>
+              <label className="field">Início da disposição automática
+                <select value={startSlot} onChange={(event) => arrangeQueue(event.target.value === '2' ? 2 : event.target.value === '1' ? 1 : 0)}>
+                  <option value="0">1 · Em cima</option>
+                  <option value="1">2 · Ao centro</option>
+                  <option value="2">3 · Em baixo</option>
+                </select>
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="field">Horizontal (mm)
                   <input type="number" min="-2" max="2" step="0.1" defaultValue={initialSettings.offsetXmm} required inputMode="decimal" aria-describedby="offset-hint"
                     aria-invalid={!validOffset(offsetXmm)} onChange={(event) => setOffsetXmm(event.currentTarget.valueAsNumber)} />
                 </label>
-                <label className="field">Ajuste vertical (mm)
+                <label className="field">Vertical (mm)
                   <input type="number" min="-2" max="2" step="0.1" defaultValue={initialSettings.offsetYmm} required inputMode="decimal" aria-describedby="offset-hint"
                     aria-invalid={!validOffset(offsetYmm)} onChange={(event) => setOffsetYmm(event.currentTarget.valueAsNumber)} />
                 </label>
               </div>
-              <p id="offset-hint" className="mt-2.5 text-sm text-muted">De −2 a +2 mm, em passos de 0,1. Valores positivos movem para a direita e para baixo.</p>
-              {layout === 'wide' && <p className="notice mt-3">O código de barras e a marca de porte mantêm o tamanho original. As moradas do remetente e do destinatário mantêm o conteúdo e aparecem maiores, noutras posições. A aceitação do formato largo pelos CTT ainda precisa de confirmação.</p>}
-            </fieldset>
-          </section>
-        </div>
-
-        <section className="panel" aria-labelledby="preview-title">
-          <div className="mb-4 flex flex-wrap items-start justify-between gap-2.5">
-            <h2 id="preview-title">Pré-visualização</h2>
-            <span className="rounded-md bg-[#edf3f3] px-2 py-1 text-sm whitespace-nowrap text-[#31535c]">A4 · 210 × 297 mm</span>
-          </div>
-          <SheetPreview queue={queue} settings={settings} pageIndex={pageIndex} sheetCount={sheets} selectedCode={selectedCode}
-            importing={activity === 'import'} disabled={Boolean(activity)} onPageChange={setPageIndex} onPositionClick={choosePosition}
-            onPositionDrop={moveLabel} onCancel={() => setSelectedCode(undefined)} onArrange={() => arrangeQueue(startSlot)} />
-          <p className="mt-3 mb-2 text-sm text-muted">Imprima a partir do PDF exportado. O texto e o código de barras mantêm a qualidade do ficheiro original, sem conversão para JPEG.</p>
-          <div className="flex flex-wrap items-center gap-2">
-            <button type="button" className="control flex-[1_1_12rem] border-transparent bg-teal text-white enabled:hover:bg-teal-dark" disabled={exportDisabled} onClick={() => void prepareExport('download')}>Descarregar PDF</button>
-            <button type="button" className="control control-secondary flex-[1_1_12rem]" disabled={exportDisabled} onClick={() => void prepareExport('print')}>Abrir PDF para imprimir</button>
-            <div className="flex w-full justify-center">
-              <button type="button" className="text-action min-h-8" disabled={Boolean(activity) || !settings} onClick={() => void prepareExport('calibration')}>Folha de calibração</button>
             </div>
+            <p id="offset-hint" className="mt-2 text-xs text-muted">De −2 a +2 mm, em passos de 0,1. Valores positivos movem para a direita e para baixo.</p>
+            <div className="mt-2 grid justify-items-start">
+              <button type="button" className="text-action" disabled={!settings || Boolean(activity)} onClick={() => void prepareExport('calibration')}>Folha de calibração</button>
+              <button type="button" className="text-action" disabled={!labels.length || Boolean(activity)} onClick={() => arrangeQueue(startSlot)}>Dispor automaticamente</button>
+            </div>
+          </fieldset>
+        </details>
+        <details className="utility-disclosure">
+          <summary><span>Como imprimir</span><Icon name="chevron" /></summary>
+          <div className="utility-content space-y-3 text-sm text-muted">
+            <ol className="list-decimal space-y-1.5 ps-4">
+              <li>Selecione <strong>Imprimir</strong>. No leitor de PDF, escolha <strong>A4</strong> e <strong>Tamanho real (100%)</strong>.</li>
+              <li>Desative o ajuste à página e a impressão sem margens.</li>
+              <li>Teste o alinhamento em papel normal ou use a folha de calibração.</li>
+            </ol>
+            <p>Use PDFs de Correio Registado / Pago online emitidos pelos CTT. O PDF exportado preserva a qualidade original do texto e do código de barras.</p>
+            <p>Os ficheiros e os dados de envio ficam neste dispositivo.</p>
           </div>
-          <Status status={exportStatus} label="Progresso da preparação do PDF" />
-        </section>
-      </div>
-
-      <section className="panel mt-5 grid gap-2.5 md:grid-cols-[minmax(0,.73fr)_minmax(0,1.27fr)] md:gap-5" aria-labelledby="guide-title">
-        <div><h2 id="guide-title">Antes de imprimir</h2><p className="mt-1.5 text-sm text-muted">Use a folha de calibração para acertar a posição na sua impressora.</p></div>
-        <ol className="list-decimal space-y-1 ps-5 text-sm text-muted">
-          <li>Selecione papel <strong>A4</strong> e <strong>Tamanho real (100%)</strong>.</li>
-          <li>Desative o ajuste à página e a impressão sem margens.</li>
-          <li>Imprima primeiro em papel normal e sobreponha-o à folha de etiquetas para confirmar o alinhamento.</li>
-        </ol>
-      </section>
-
-      <footer className="space-y-1.5 pt-4 pb-7 text-sm text-muted">
-        <p>Os PDFs e os dados de envio ficam neste dispositivo. A ferramenta funciona sem conta e sem enviar ficheiros.</p>
-        <p>Use o PDF original de cada envio emitido pelos CTT em Correio Registado / Pago online. O porte é emitido pelos CTT.</p>
-      </footer>
+        </details>
+      </aside>
     </main>
   </>;
 }

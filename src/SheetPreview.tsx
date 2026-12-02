@@ -40,16 +40,14 @@ interface SheetPreviewProps {
   onPositionClick: (position: number) => void;
   onPositionDrop: (trackingCode: string, targetPosition: number) => void;
   onCancel: () => void;
-  onArrange: () => void;
 }
 
 export function SheetPreview({
   queue, settings, pageIndex, sheetCount, selectedCode, importing, disabled,
-  onPageChange, onPositionClick, onPositionDrop, onCancel, onArrange,
+  onPageChange, onPositionClick, onPositionDrop, onCancel,
 }: SheetPreviewProps) {
   const [result, setResult] = useState<PreviewResult>();
   const paper = useRef<HTMLDivElement>(null);
-  const arrangeButton = useRef<HTMLButtonElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const pointerGesture = useRef<DragGesture>(undefined);
   const suppressPointerClick = useRef(false);
@@ -80,7 +78,7 @@ export function SheetPreview({
         if (active) setResult({ token, url: previewUrl });
       } catch (previewError) {
         if (active) {
-          const error = previewError instanceof Error && previewError.message ? previewError.message : 'Pode tentar descarregar o PDF.';
+          const error = previewError instanceof Error && previewError.message ? previewError.message : 'Pode tentar guardar o PDF.';
           setResult({ token, error });
         }
       }
@@ -107,7 +105,7 @@ export function SheetPreview({
     if (focused === cancelButton.current || focusedDestination) {
       const control = paper.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')
         ?? paper.current?.querySelector<HTMLButtonElement>('button[aria-pressed]')
-        ?? arrangeButton.current;
+        ?? paper.current;
       control?.focus();
     }
     onCancel();
@@ -174,67 +172,69 @@ export function SheetPreview({
   }
 
   let previewMessage = '';
-  if (importing) previewMessage = 'A pré-visualização será atualizada no fim da importação.';
-  else if (!settings) previewMessage = 'Introduza ajustes válidos de −2 a +2 mm em passos de 0,1.';
-  else if (isRendering) previewMessage = 'A preparar a pré-visualização…';
+  if (importing) previewMessage = 'A ler os PDFs…';
+  else if (!settings) previewMessage = 'Corrija os ajustes de impressão para continuar.';
+  else if (isRendering) previewMessage = 'A preparar a folha…';
   else if (error) previewMessage = `Não foi possível preparar a pré-visualização. ${error}`;
 
   const placementMessage = selectedCode
-    ? `${selectedCode} selecionada. Escolha um espaço livre para mover ou outra etiqueta para trocar.`
+    ? `${selectedCode} selecionada. Escolha o destino.`
     : sheetCount > 0
-      ? 'Arraste uma etiqueta para outra posição. Também pode selecionar a etiqueta e depois o destino.'
+      ? 'Arraste ou selecione uma etiqueta para a mover.'
       : 'Adicione um PDF para ver a disposição das etiquetas.';
   const dragSourceSlot = dragging ? dragging.gesture.sourcePosition % POSITIONS_PER_SHEET : 0;
+  const showFooter = Boolean(sheetCount || previewMessage);
 
-  return <>
-    <p id="placement-help" className="text-sm text-muted" role="status" aria-live="polite" aria-atomic="true">{placementMessage}</p>
-    {sheetCount > 0 && <div className="mt-1 mb-2 flex flex-wrap items-center gap-x-3">
-      <button ref={arrangeButton} type="button" className="text-action min-h-9" disabled={disabled} onClick={onArrange}>Dispor automaticamente</button>
-      {selectedCode && <button ref={cancelButton} type="button" className="text-action min-h-9" disabled={disabled} aria-keyshortcuts="Escape" onClick={cancelSelection}>Cancelar seleção</button>}
-    </div>}
-    <div className="mt-2 grid place-items-center rounded-xl border border-[#d3e2e1] bg-[#eaf1f1] p-3.5">
-      {sheetCount > 1 && <nav aria-label="Folhas da pré-visualização" className="mb-3 flex w-full max-w-[25rem] items-center justify-between gap-2">
-        <button type="button" aria-label="Folha anterior" title="Folha anterior" className="control control-secondary min-w-11" disabled={disabled || pageIndex === 0}
-          onClick={() => onPageChange(pageIndex - 1)}>‹</button>
-        <span className="text-sm font-semibold text-[#25414b] tabular-nums" aria-live="polite">Folha {pageIndex + 1} de {sheetCount}</span>
-        <button type="button" aria-label="Folha seguinte" title="Folha seguinte" className="control control-secondary min-w-11" disabled={disabled || pageIndex >= sheetCount - 1}
-          onClick={() => onPageChange(pageIndex + 1)}>›</button>
-      </nav>}
-      <div ref={paper} className="preview-sheet" role="group" aria-label={`Posições da folha ${pageIndex + 1}`} aria-describedby="placement-help"
-        data-dragging={Boolean(dragging) || undefined}
-        onPointerDownCapture={(event) => { if (event.isPrimary && !pointerGesture.current) suppressPointerClick.current = false; }}
-        onPointerMove={updateDrag} onPointerUp={(event) => endDrag(event, true)} onPointerCancel={(event) => endDrag(event, false)}
-        onLostPointerCapture={(event) => endDrag(event, false)} onClickCapture={handleClickCapture}>
-        {url && <img src={url} alt="" draggable={false} className="pointer-events-none absolute inset-0 size-full select-none" />}
-        {slots.map((slot) => {
-          const position = pageIndex * POSITIONS_PER_SHEET + slot;
-          const label = labels[positions.indexOf(position)];
-          const isSelected = Boolean(label && label.trackingCode === selectedCode);
-          const action = isSelected ? 'Cancelar seleção' : label ? selectedCode ? 'Trocar etiquetas' : 'Selecionar etiqueta' : 'Mover para esta posição';
-          const description = `Posição ${slot + 1} · ${label ? label.trackingCode : 'Livre'}`;
-          return <button key={slot} type="button" className="preview-slot" disabled={disabled || (!label && !selectedCode)}
-            data-occupied={Boolean(label) || undefined} data-drag-source={dragging?.gesture.sourcePosition === position || undefined}
-            data-drop-target={dragging?.targetPosition === position && dragging.gesture.sourcePosition !== position || undefined}
-            aria-pressed={label ? isSelected : undefined} aria-label={`${description} — ${action}`} title={`${description} — ${action}`}
-            onPointerDown={label ? (event) => startDrag(event, label.trackingCode, position) : undefined}
-            onClick={() => onPositionClick(position)}>
-            {(!label || !url) && <span className="preview-slot-caption" aria-hidden="true">{description}</span>}
-          </button>;
-        })}
-        {dragging && <div className="preview-drag-layer" aria-hidden="true">
-          <div className="preview-drag-ghost" style={{
-            top: `${dragSourceSlot * 100 / POSITIONS_PER_SHEET}%`,
-            height: `${100 / POSITIONS_PER_SHEET}%`,
-            transform: `translate(${dragging.deltaX}px, ${dragging.deltaY}px)`,
-            backgroundImage: dragBackground,
-            backgroundSize: `100% ${POSITIONS_PER_SHEET * 100}%`,
-            backgroundPosition: `center ${dragSourceSlot * 100 / (POSITIONS_PER_SHEET - 1)}%`,
-          }}>
-            {!url && <span className="preview-slot-caption">{dragging.gesture.trackingCode}</span>}
-          </div>
-        </div>}
-      </div>
+  return <div className="preview-canvas" data-has-footer={showFooter || undefined}>
+    <div ref={paper} className="preview-sheet" role="group" tabIndex={-1} aria-label={`Posições da folha ${pageIndex + 1}`} aria-describedby="placement-help"
+      data-dragging={Boolean(dragging) || undefined}
+      onPointerDownCapture={(event) => { if (event.isPrimary && !pointerGesture.current) suppressPointerClick.current = false; }}
+      onPointerMove={updateDrag} onPointerUp={(event) => endDrag(event, true)} onPointerCancel={(event) => endDrag(event, false)}
+      onLostPointerCapture={(event) => endDrag(event, false)} onClickCapture={handleClickCapture}>
+      {url && <img src={url} alt="" draggable={false} className="pointer-events-none absolute inset-0 size-full select-none" />}
+      {slots.map((slot) => {
+        const position = pageIndex * POSITIONS_PER_SHEET + slot;
+        const label = labels[positions.indexOf(position)];
+        const isSelected = Boolean(label && label.trackingCode === selectedCode);
+        const action = isSelected ? 'Cancelar seleção' : label ? selectedCode ? 'Trocar etiquetas' : 'Selecionar etiqueta' : 'Mover para esta posição';
+        const description = `Posição ${slot + 1} · ${label ? label.trackingCode : 'Livre'}`;
+        return <button key={slot} type="button" className="preview-slot" disabled={disabled || (!label && !selectedCode)}
+          data-occupied={Boolean(label) || undefined} data-drag-source={dragging?.gesture.sourcePosition === position || undefined}
+          data-drop-target={dragging?.targetPosition === position && dragging.gesture.sourcePosition !== position || undefined}
+          aria-pressed={label ? isSelected : undefined} aria-label={`${description} — ${action}`} title={`${description} — ${action}`}
+          onPointerDown={label ? (event) => startDrag(event, label.trackingCode, position) : undefined}
+          onClick={() => onPositionClick(position)}>
+          {(!label || !url) && <span className="preview-slot-caption" aria-hidden="true">{label ? label.trackingCode : `Posição ${slot + 1}`}</span>}
+        </button>;
+      })}
+      {dragging && <div className="preview-drag-layer" aria-hidden="true">
+        <div className="preview-drag-ghost" style={{
+          top: `${dragSourceSlot * 100 / POSITIONS_PER_SHEET}%`,
+          height: `${100 / POSITIONS_PER_SHEET}%`,
+          transform: `translate(${dragging.deltaX}px, ${dragging.deltaY}px)`,
+          backgroundImage: dragBackground,
+          backgroundSize: `100% ${POSITIONS_PER_SHEET * 100}%`,
+          backgroundPosition: `center ${dragSourceSlot * 100 / (POSITIONS_PER_SHEET - 1)}%`,
+        }}>
+          {!url && <span className="preview-slot-caption">{dragging.gesture.trackingCode}</span>}
+        </div>
+      </div>}
     </div>
-    <p className={previewMessage ? `mt-2 text-sm ${error || !settings ? 'text-[#8a3026]' : 'text-muted'}` : 'sr-only'} role="status" aria-live="polite" aria-atomic="true">{previewMessage}</p>
-  </>;
+    <div className={showFooter ? 'sheet-footer' : 'sr-only'}>
+      <div className="sheet-status">
+        <p id="placement-help" className={(!sheetCount || (previewMessage && !selectedCode)) ? 'sr-only' : undefined}
+          role="status" aria-live="polite" aria-atomic="true">{placementMessage}</p>
+        <p className={previewMessage ? (error || !settings ? 'text-[#8a3026]' : undefined) : 'sr-only'}
+          role="status" aria-live="polite" aria-atomic="true">{previewMessage}</p>
+      </div>
+      {selectedCode && <button ref={cancelButton} type="button" className="text-action" disabled={disabled} aria-keyshortcuts="Escape" onClick={cancelSelection}>Cancelar seleção</button>}
+      {sheetCount > 1 && <nav aria-label="Folhas da pré-visualização" className="sheet-navigation">
+        <button type="button" aria-label="Folha anterior" title="Folha anterior" className="page-action" disabled={disabled || pageIndex === 0}
+          onClick={() => onPageChange(pageIndex - 1)}><span aria-hidden="true">‹</span></button>
+        <span aria-live="polite">Folha {pageIndex + 1} de {sheetCount}</span>
+        <button type="button" aria-label="Folha seguinte" title="Folha seguinte" className="page-action" disabled={disabled || pageIndex >= sheetCount - 1}
+          onClick={() => onPageChange(pageIndex + 1)}><span aria-hidden="true">›</span></button>
+      </nav>}
+    </div>
+  </div>;
 }

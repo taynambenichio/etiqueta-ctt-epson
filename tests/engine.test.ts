@@ -7,6 +7,8 @@ import {
 import { exportLabels, inspectPdf, makeCalibrationPdf, renderPreview } from '../src/pdf-engine';
 import { DEFAULT_SETTINGS, type LabelItem } from '../src/types';
 
+const originalSettings = { ...DEFAULT_SETTINGS, layout: 'original' as const };
+
 async function labelsFixture(...codes: string[]): Promise<LabelItem[]> {
   const source = await PDFDocument.create();
   for (const code of codes) {
@@ -62,7 +64,7 @@ function drawnTrackingCodes(pdf: PDFDocument, pageIndex: number): Array<[number,
 
 test('reserves the first two slots, then fills the following A4 sheet without a trailing blank', async () => {
   const labels = await labelsFixture('AA000000001PT', 'AA000000002PT', 'AA000000003PT', 'AA000000004PT');
-  const result = await exportLabels(labels, { ...DEFAULT_SETTINGS, startSlot: 2 });
+  const result = await exportLabels(labels, { ...originalSettings, startSlot: 2 });
   const pdf = await PDFDocument.load(result);
 
   assert.equal(pdf.getPageCount(), 2);
@@ -84,8 +86,8 @@ test('places one original label at the bottom with its source font and identical
     id: 'AA000000001PT', pageIndex: 0, trackingCode: 'AA000000001PT',
     fileName: 'fixture.pdf', sourceBytes: await source.save(),
   }];
-  const consecutive = await PDFDocument.load(await exportLabels(labels, DEFAULT_SETTINGS));
-  const placed = await PDFDocument.load(await exportLabels(labels, DEFAULT_SETTINGS, undefined, [2]));
+  const consecutive = await PDFDocument.load(await exportLabels(labels, originalSettings));
+  const placed = await PDFDocument.load(await exportLabels(labels, originalSettings, undefined, [2]));
 
   assert.equal(placed.getPageCount(), 1);
   assert.deepEqual(drawnTrackingCodes(placed, 0), [[9, 'AA000000001PT']]);
@@ -111,7 +113,7 @@ test('places one original label at the bottom with its source font and identical
 
 test('places two labels in the top and bottom positions with the middle blank', async () => {
   const labels = await labelsFixture('AA000000001PT', 'AA000000002PT');
-  const pdf = await PDFDocument.load(await exportLabels(labels, DEFAULT_SETTINGS, undefined, [0, 2]));
+  const pdf = await PDFDocument.load(await exportLabels(labels, originalSettings, undefined, [0, 2]));
 
   assert.equal(pdf.getPageCount(), 1);
   assert.deepEqual(drawnTrackingCodes(pdf, 0), [[570, 'AA000000001PT'], [9, 'AA000000002PT']]);
@@ -119,7 +121,7 @@ test('places two labels in the top and bottom positions with the middle blank', 
 
 test('exports nonconsecutive queue positions once, retaining entirely blank intermediate sheets', async () => {
   const labels = await labelsFixture('AA000000001PT', 'AA000000002PT', 'AA000000003PT', 'AA000000004PT');
-  const pdf = await PDFDocument.load(await exportLabels(labels, DEFAULT_SETTINGS, undefined, [5, 0, 9, 3]));
+  const pdf = await PDFDocument.load(await exportLabels(labels, originalSettings, undefined, [5, 0, 9, 3]));
 
   assert.equal(pdf.getPageCount(), 4);
   assert.deepEqual(drawnTrackingCodes(pdf, 0), [[570, 'AA000000002PT']]);
@@ -148,9 +150,9 @@ test('rejects preview page indexes outside the placement sheet range', async () 
 
 test('positive right and down offsets keep the same proportional original label crop', async () => {
   const labels = await labelsFixture('AA000000001PT');
-  const regular = await PDFDocument.load(await exportLabels(labels, DEFAULT_SETTINGS));
+  const regular = await PDFDocument.load(await exportLabels(labels, originalSettings));
   const offset = await PDFDocument.load(await exportLabels(labels, {
-    ...DEFAULT_SETTINGS, offsetXmm: 1.25, offsetYmm: 1.5,
+    ...originalSettings, offsetXmm: 1.25, offsetYmm: 1.5,
   }));
   const [unadjusted] = pageDraws(regular, 0);
   const [adjusted] = pageDraws(offset, 0);
@@ -163,9 +165,9 @@ test('positive right and down offsets keep the same proportional original label 
   assert.deepEqual(bounds.asArray().map((point) => Math.round(Number(point.toString()))), [13, 541, 441, 829]);
 });
 
-test('wide output retains native postage and barcode scale and reuses the source fonts', async () => {
+test('default wide output retains native postage and barcode scale and reuses the source fonts', async () => {
   const labels = await labelsFixture('AA000000001PT');
-  const pdf = await PDFDocument.load(await exportLabels(labels, { ...DEFAULT_SETTINGS, layout: 'wide' }));
+  const pdf = await PDFDocument.load(await exportLabels(labels, DEFAULT_SETTINGS));
   const draws = pageDraws(pdf, 0);
 
   assert.deepEqual(draws.map(({ scaleX, scaleY }) => (

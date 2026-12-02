@@ -29,5 +29,5 @@ export interface ProgressInfo {
 export type ProgressCallback = (progress: ProgressInfo) => void;
 
 export const DEFAULT_SETTINGS: SheetSettings = {
-  layout: 'original', startSlot: 0, offsetXmm: 0, offsetYmm: 0,
+  layout: 'wide', startSlot: 0, offsetXmm: 0, offsetYmm: 0,
 };
