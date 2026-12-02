@@ -181,6 +181,28 @@ test('wide output retains native postage and barcode scale and reuses the source
   assert.equal(fontReferences.size, 1);
 });
 
+test('wide sender and recipient blocks preserve the original address drawing commands', async () => {
+  const [label] = await labelsFixture('AA000000001PT');
+  const source = await PDFDocument.load(label.sourceBytes);
+  source.getPage(0).drawText('REMETENTE EXEMPLO', { x: 24, y: 710, size: 8 });
+  source.getPage(0).drawText('ANA TESTE\nRUA DE EXEMPLO 10\n1000-001 LISBOA', {
+    x: 220, y: 628, size: 8, lineHeight: 10,
+  });
+  const sourceBytes = await source.save();
+  const originalCommands = contentStreams(await PDFDocument.load(sourceBytes), 0).trim();
+  const pdf = await PDFDocument.load(await exportLabels(
+    [{ ...label, sourceBytes }], { ...DEFAULT_SETTINGS, layout: 'wide' },
+  ));
+  const draws = pageDraws(pdf, 0);
+
+  for (const index of [0, 3]) {
+    const form = getEmbeddedForm(pdf, 0, draws[index].name);
+    const embeddedCommands = Buffer.from(decodePDFRawStream(form).decode()).toString('ascii');
+    // Embedding adds graphics-state wrappers; the original text commands stay intact.
+    assert.deepEqual(embeddedCommands.match(/BT[\s\S]*?ET/g), originalCommands.match(/BT[\s\S]*?ET/g));
+  }
+});
+
 test('rejects repeated tracking codes even if the labels have different list identifiers', async () => {
   const [label, repeated] = await labelsFixture('AA000000001PT', 'AA000000001PT');
   await assert.rejects(exportLabels([label, { ...repeated, id: 'different' }], DEFAULT_SETTINGS), /repetid/i);

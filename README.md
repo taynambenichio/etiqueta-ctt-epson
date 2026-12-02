@@ -7,11 +7,13 @@ Ferramenta em TypeScript, React e Tailwind CSS para preparar lotes de etiquetas 
 1. Adicione ou arraste os PDFs de transporte emitidos pelos CTT.
 2. Confira a lista, os avisos e a pré-visualização. Pode remover ou reordenar etiquetas.
 3. Em **Início da disposição automática**, escolha a primeira posição livre da folha: superior, central ou inferior. As posições anteriores ficam vazias apenas na primeira folha.
-4. Na pré-visualização, clique na etiqueta que pretende mover e depois no retângulo de destino. Uma posição vazia recebe a etiqueta; uma posição ocupada troca as duas etiquetas. Também pode usar Tab e Enter no teclado. Com duas etiquetas, pode deixar o retângulo central vazio.
+4. Na pré-visualização, arraste a etiqueta até ao retângulo que pretende utilizar. A etiqueta encaixa na posição, respeitando os cortes da folha. Uma posição vazia recebe a etiqueta; uma posição ocupada troca as duas etiquetas. Também pode clicar na etiqueta e no destino, ou usar Tab e Enter no teclado. Com duas etiquetas, pode deixar o retângulo central vazio. Soltar fora da folha cancela o movimento; entre folhas, use a seleção por clique e os botões de navegação.
 5. Navegue entre as folhas para conferir a disposição. As posições vazias escolhidas permanecem vazias no PDF. Remover uma etiqueta mantém as posições das restantes; novos PDFs são colocados depois da última posição ocupada. Alterar o início ou clicar em **Dispor automaticamente** volta a organizar a fila consecutivamente.
 6. Descarregue o PDF ou abra-o para imprimir. Escolha uma página por folha e uma cópia: o PDF já contém até três encomendas diferentes em cada página A4.
 
 Os códigos repetidos são detetados, para evitar adicionar a mesma encomenda duas vezes. PDFs ou páginas não reconhecidos são apresentados nos avisos; não são impressos silenciosamente.
+
+Nomes de ficheiros com erros de codificação recuperáveis, como `RÃ³tulo`, são apresentados como `Rótulo`. Esta correção é apenas visual: não renomeia o ficheiro no computador nem modifica o conteúdo do PDF.
 
 ## Impressão
 
@@ -29,6 +31,10 @@ A pré-visualização usa uma imagem de maior resolução apenas para o ecrã. E
 
 - **Original:** conserva a etiqueta inteira e as proporções. As áreas brancas laterais resultam da diferença entre o formato original e a posição autocolante.
 - **Largo — experimental:** reorganiza os blocos para aproveitar a largura. Mantém o código de barras e a marca de porte à escala do documento original. A aceitação deste arranjo não foi confirmada pelos CTT; confirme antes de o usar em envios reais.
+
+No formato largo, o código de barras é o elemento original incorporado no PDF, com a mesma informação e escala de 100%; não é gerado um novo código. Os blocos do remetente e do destinatário também vêm diretamente do PDF, com os mesmos nomes, moradas e códigos postais. São reposicionados e ampliados para 120% e 130%, respetivamente, para aproveitar a largura e facilitar a leitura. A aplicação não transcreve, corrige nem reescreve estes dados.
+
+O termo experimental refere-se à alteração da apresentação postal. Para conservar a apresentação emitida pelos CTT, escolha **Original CTT**. Para utilizar o formato largo em envios, confirme primeiro a aceitação dessa disposição com os CTT e verifique uma impressão física.
 
 A leitura digital do código de barras não substitui a confirmação da validade postal nem um teste físico de impressão.
 

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
+import { displayFileName } from './file-name.js';
 import { exportLabels, inspectPdf, makeCalibrationPdf } from './pdf-engine.js';
 import { moveToPosition, positionSheetCount, POSITIONS_PER_SHEET, resolvePositions } from './placement.js';
 import { SheetPreview } from './SheetPreview.js';
@@ -170,6 +171,17 @@ export function App() {
     setExportStatus(undefined);
   }
 
+  function moveLabel(trackingCode: string, position: number) {
+    if (activityLock.current) return;
+    const sourceIndex = labels.findIndex((label) => label.trackingCode === trackingCode);
+    if (sourceIndex < 0 || positions[sourceIndex] === position || Math.floor(position / POSITIONS_PER_SHEET) !== pageIndex) return;
+    const next = moveToPosition(positions, sourceIndex, position);
+    setQueue({ labels, positions: next });
+    setPageIndex(Math.min(pageIndex, positionSheetCount(next) - 1));
+    setSelectedCode(undefined);
+    setExportStatus(undefined);
+  }
+
   function choosePosition(position: number) {
     if (activityLock.current) return;
     const occupant = labels[positions.indexOf(position)];
@@ -177,12 +189,7 @@ export function App() {
       setSelectedCode(selectedCode ? undefined : occupant?.trackingCode);
       return;
     }
-    const sourceIndex = labels.findIndex(({ trackingCode }) => trackingCode === selectedCode);
-    const next = moveToPosition(positions, sourceIndex, position);
-    setQueue({ labels, positions: next });
-    setPageIndex(Math.min(pageIndex, positionSheetCount(next) - 1));
-    setSelectedCode(undefined);
-    setExportStatus(undefined);
+    moveLabel(selectedCode, position);
   }
 
   async function importFiles(files: File[]) {
@@ -207,14 +214,18 @@ export function App() {
 
     try {
       for (const [index, file] of batch.entries()) {
-        const reading = `A ler ficheiro ${index + 1} de ${batch.length} · ${file.name}`;
+        const name = displayFileName(file.name);
+        const source = `«${file.name}»`;
+        const displayNotice = (message: string) => message.startsWith(source)
+          ? `«${name}»${message.slice(source.length)}` : `${name} — ${message}`;
+        const reading = `A ler ficheiro ${index + 1} de ${batch.length} · ${name}`;
         setImportStatus({ message: reading, fraction: index / batch.length });
         if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') {
-          warn([`${file.name} — selecione um ficheiro PDF.`]);
+          warn([`${name} — selecione um ficheiro PDF.`]);
           continue;
         }
         if (file.size > MAX_FILE_MIB * MEBIBYTE) {
-          warn([`${file.name} — excede o limite de ${MAX_FILE_MIB} MiB por ficheiro.`]);
+          warn([`${name} — excede o limite de ${MAX_FILE_MIB} MiB por ficheiro.`]);
           continue;
         }
 
@@ -225,7 +236,7 @@ export function App() {
               fraction: (index + progressFraction(current, total)) / batch.length,
             });
           });
-          const notices = result.warnings.map((warning) => `${file.name} — ${warning}`);
+          const notices = result.warnings.map(displayNotice);
           const before = workingQueue.labels.length;
           const { queue: next, duplicates, limited } = appendQueue(workingQueue, result.labels, startSlot);
           if (next !== workingQueue) {
@@ -235,15 +246,15 @@ export function App() {
           }
           duplicateCount += duplicates.length;
           for (const label of duplicates) {
-            notices.push(`${file.name} · p. ${label.pageIndex + 1} — o código ${label.trackingCode} já está na fila.`);
+            notices.push(`${name} · p. ${label.pageIndex + 1} — o código ${label.trackingCode} já está na fila.`);
           }
           if (limited.length > 0) {
             const omitted = limited.length === 1 ? '1 etiqueta ficou de fora' : `${limited.length} etiquetas ficaram de fora`;
-            notices.push(`${file.name} — ${omitted}. Limite de posições na folha, de ${MAX_QUEUE_LABELS} etiquetas ou de ${MAX_QUEUE_MIB} MiB em PDFs de origem.`);
+            notices.push(`${name} — ${omitted}. Limite de posições na folha, de ${MAX_QUEUE_LABELS} etiquetas ou de ${MAX_QUEUE_MIB} MiB em PDFs de origem.`);
           }
           warn(notices);
         } catch (error) {
-          warn([`${file.name} — ${errorText(error, 'Não foi possível ler este PDF.')}`]);
+          warn([displayNotice(errorText(error, 'Não foi possível ler este PDF.'))]);
         }
       }
 
@@ -382,7 +393,7 @@ export function App() {
                   <div className="wrap-anywhere">
                     <p className="text-sm font-bold tabular-nums">{label.trackingCode}</p>
                     <p className="text-sm text-muted">Folha {Math.floor(positions[index] / POSITIONS_PER_SHEET) + 1} · Posição {positions[index] % POSITIONS_PER_SHEET + 1}</p>
-                    <p className="text-sm text-muted">{label.fileName} · p. {label.pageIndex + 1}</p>
+                    <p className="text-sm text-muted">{displayFileName(label.fileName)} · p. {label.pageIndex + 1}</p>
                   </div>
                   <div className="flex items-center gap-1">
                     {([
@@ -431,7 +442,7 @@ export function App() {
                 </label>
               </div>
               <p id="offset-hint" className="mt-2.5 text-sm text-muted">De −2 a +2 mm, em passos de 0,1. Valores positivos movem para a direita e para baixo.</p>
-              {layout === 'wide' && <p className="notice mt-3">O formato largo reorganiza os blocos e preserva o código de barras e a marca de porte. Confirme a aceitação com os CTT antes de o usar em envios.</p>}
+              {layout === 'wide' && <p className="notice mt-3">O código de barras e a marca de porte mantêm o tamanho original. As moradas do remetente e do destinatário mantêm o conteúdo e aparecem maiores, noutras posições. A aceitação do formato largo pelos CTT ainda precisa de confirmação.</p>}
             </fieldset>
           </section>
         </div>
@@ -443,7 +454,7 @@ export function App() {
           </div>
           <SheetPreview queue={queue} settings={settings} pageIndex={pageIndex} sheetCount={sheets} selectedCode={selectedCode}
             importing={activity === 'import'} disabled={Boolean(activity)} onPageChange={setPageIndex} onPositionClick={choosePosition}
-            onCancel={() => setSelectedCode(undefined)} onArrange={() => arrangeQueue(startSlot)} />
+            onPositionDrop={moveLabel} onCancel={() => setSelectedCode(undefined)} onArrange={() => arrangeQueue(startSlot)} />
           <p className="mt-3 mb-2 text-sm text-muted">Imprima a partir do PDF exportado. O texto e o código de barras mantêm a qualidade do ficheiro original, sem conversão para JPEG.</p>
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" className="control flex-[1_1_12rem] border-transparent bg-teal text-white enabled:hover:bg-teal-dark" disabled={exportDisabled} onClick={() => void prepareExport('download')}>Descarregar PDF</button>

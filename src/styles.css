@@ -34,5 +34,11 @@
   .preview-slot:enabled:hover { @apply bg-[#006451]/8; }
   .preview-slot:focus-visible { @apply z-10 -outline-offset-3; }
   .preview-slot[aria-pressed='true'] { @apply z-10 ring-3 ring-teal ring-inset; }
+  .preview-slot[data-occupied]:enabled { @apply cursor-grab touch-none select-none; }
+  .preview-sheet[data-dragging] .preview-slot { @apply cursor-grabbing; }
+  .preview-slot[data-drag-source] { @apply bg-white/80; }
+  .preview-slot[data-drop-target] { @apply z-30 bg-[#006451]/10 ring-4 ring-teal ring-inset; }
   .preview-slot-caption { @apply rounded-md bg-white/95 px-2 py-1 font-medium; }
+  .preview-drag-layer { @apply pointer-events-none absolute inset-0 z-20 overflow-hidden; }
+  .preview-drag-ghost { @apply absolute left-0 grid w-full place-items-center bg-white bg-no-repeat text-sm text-muted opacity-80 ring-2 ring-teal ring-inset; }
 }
