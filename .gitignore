@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.vercel/
+.env
+.env.*
+!.env.example
+*.pdf
+*.png
+*.jpg
+*.zip
+.DS_Store
+Thumbs.db
+PLAN.md
+INSTRUCOES.txt
+scripts/check-sample.ts
+scripts/build.mjs

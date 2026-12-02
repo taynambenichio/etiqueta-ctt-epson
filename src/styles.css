@@ -1,0 +1,31 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-ink: #162b39;
+  --color-muted: #435c65;
+  --color-teal: #006451;
+  --color-teal-dark: #004838;
+  --color-line: #cfdddd;
+  --color-tint: #e9f5ef;
+}
+
+@layer base {
+  :root { color-scheme: light; }
+  body { @apply bg-[#edf3f3] font-sans text-ink; }
+  :focus-visible { @apply outline-3 outline-offset-3 outline-[#138671]; }
+  button:enabled, summary { @apply cursor-pointer; }
+  h2 { @apply text-xl leading-tight font-bold tracking-tight; }
+}
+
+@layer components {
+  .shell { @apply mx-auto max-w-[77rem] px-4 sm:px-6 lg:px-8; }
+  .panel { @apply min-w-0 rounded-2xl border border-line bg-white p-4 shadow-xs lg:p-5; }
+  .control { @apply inline-flex min-h-11 items-center justify-center rounded-lg border px-3 py-2 text-center leading-tight font-semibold disabled:border-[#d3dddd] disabled:bg-[#edf1f1] disabled:text-[#51666b]; }
+  .control-secondary { @apply border-[#91b6ab] bg-white text-teal enabled:hover:bg-tint; }
+  .text-action { @apply rounded px-1 py-1 text-sm font-semibold text-teal enabled:hover:underline disabled:text-[#66777b]; }
+  .queue-action { @apply grid size-8 place-items-center rounded-md border border-[#bbd2d0] bg-white text-base leading-none font-bold text-teal enabled:hover:bg-tint disabled:border-[#dbe5e5] disabled:bg-[#f4f6f6] disabled:text-[#617378]; }
+  .field { @apply flex min-w-0 flex-col gap-1 text-sm font-semibold; }
+  .field > select, .field > input { @apply min-h-[2.6rem] w-full min-w-0 rounded-md border border-[#aebfc2] bg-white px-2.5 py-1.5 text-base font-normal text-ink; }
+  .field > input[aria-invalid='true'] { @apply border-[#af3a2b] ring-1 ring-[#af3a2b]; }
+  .notice { @apply rounded-lg border border-[#ead3a1] bg-[#fff5df] px-3 py-2 text-sm text-[#664315]; }
+}
