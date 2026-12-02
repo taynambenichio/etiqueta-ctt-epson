@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
-import { exportLabels, inspectPdf, makeCalibrationPdf, renderPreview } from './pdf-engine.js';
-import { DEFAULT_SETTINGS, type LabelItem, type SheetSettings } from './types.js';
-import { addUniqueLabels, MAX_QUEUE_LABELS, MAX_QUEUE_MIB, sheetCount, validOffset } from './ui-state.js';
+import { exportLabels, inspectPdf, makeCalibrationPdf } from './pdf-engine.js';
+import { moveToPosition, positionSheetCount, POSITIONS_PER_SHEET, resolvePositions } from './placement.js';
+import { SheetPreview } from './SheetPreview.js';
+import { DEFAULT_SETTINGS, type SheetSettings } from './types.js';
+import { appendQueue, editQueue, EMPTY_QUEUE, MAX_QUEUE_LABELS, MAX_QUEUE_MIB, validOffset, type QueueAction } from './ui-state.js';
 
 const STORAGE_KEY = 'folha-ctt.settings.v1';
 const MAX_FILES = 100;
@@ -11,10 +13,7 @@ const MEBIBYTE = 1024 * 1024;
 
 type Activity = 'import' | 'export';
 type ExportKind = 'download' | 'print' | 'calibration';
-type QueueAction = 'up' | 'down' | 'remove';
 type OperationStatus = { message: string; fraction?: number; isError?: boolean };
-type PreviewRequest = { token: symbol; labels: readonly LabelItem[]; settings?: SheetSettings; importing: boolean };
-type PreviewResult = { token: symbol } & ({ url: string } | { error: string });
 
 function restoreSettings(): SheetSettings {
   try {
@@ -55,60 +54,6 @@ function Status({ status, label }: { status?: OperationStatus; label: string }) 
   </div>;
 }
 
-function Paper({ request }: { request: PreviewRequest }) {
-  const [result, setResult] = useState<PreviewResult>();
-  const freshResult = result?.token === request.token ? result : undefined;
-  const hasLabels = request.labels.length > 0;
-  const previewing = Boolean(request.settings && hasLabels && !freshResult);
-  const url = freshResult && 'url' in freshResult ? freshResult.url : undefined;
-  const error = freshResult && 'error' in freshResult ? freshResult.error : undefined;
-
-  useEffect(() => {
-    setResult(undefined);
-    const { token, labels, settings, importing } = request;
-    if (!settings || importing || labels.length === 0) return;
-    let active = true;
-    const timer = window.setTimeout(async () => {
-      try {
-        const previewUrl = await renderPreview(labels.slice(0, 3 - settings.startSlot), settings);
-        if (!active) return;
-        const image = new Image();
-        image.src = previewUrl;
-        await image.decode();
-        if (active) setResult({ token, url: previewUrl });
-      } catch (previewError) {
-        if (active) {
-          setResult({ token, error: errorText(previewError, 'Pode tentar descarregar o PDF.') });
-        }
-      }
-    }, 180);
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-    };
-  }, [request]);
-
-  let message = 'Adicione um PDF para ver a disposição das etiquetas.';
-  if (!request.settings) message = 'Introduza ajustes válidos de −2 a +2 mm em passos de 0,1.';
-  else if (request.importing) message = 'A pré-visualização será atualizada no fim da importação.';
-  else if (previewing) message = 'A preparar a pré-visualização…';
-  else if (error) message = `Não foi possível preparar a pré-visualização. ${error}`;
-  else if (url) message = 'A pré-visualização mostra a primeira folha. O PDF inclui a fila completa.';
-
-  return <>
-    <div className="grid place-items-center rounded-xl border border-[#d3e2e1] bg-[#eaf1f1] p-3.5" aria-busy={request.importing || previewing}>
-      <div className="aspect-[210/297] w-full max-w-[17.5rem] bg-white shadow-[0_7px_17px_#213c4425] outline outline-[#c7d7d9] xl:max-w-[19.3rem]">
-        {url ? <img src={url} alt="Primeira folha A4 com as suas etiquetas" className="block size-full object-fill" /> : (
-          <div className="grid size-full grid-rows-3 divide-y divide-dashed divide-[#b3c9cc] text-sm text-[#43616b]" aria-hidden="true">
-            {[1, 2, 3].map((position) => <div key={position} className="grid place-items-center">Posição {position}</div>)}
-          </div>
-        )}
-      </div>
-    </div>
-    <p className={`my-1.5 flex min-h-9 items-center text-sm ${!request.settings || error ? 'text-[#8a3026]' : 'text-muted'}`} role="status" aria-live="polite" aria-atomic="true">{message}</p>
-  </>;
-}
-
 function isFileDrag(event: { dataTransfer: DataTransfer | null }) {
   return event.dataTransfer?.types.includes('Files') ?? false;
 }
@@ -138,7 +83,9 @@ export function App() {
   const [startSlot, setStartSlot] = useState(initialSettings.startSlot);
   const [offsetXmm, setOffsetXmm] = useState(initialSettings.offsetXmm);
   const [offsetYmm, setOffsetYmm] = useState(initialSettings.offsetYmm);
-  const [labels, setLabels] = useState<LabelItem[]>([]);
+  const [queue, setQueue] = useState(EMPTY_QUEUE);
+  const [pageIndex, setPageIndex] = useState(0);
+  const [selectedCode, setSelectedCode] = useState<string>();
   const [activity, setActivity] = useState<Activity>();
   const [warnings, setWarnings] = useState<string[]>([]);
   const [importStatus, setImportStatus] = useState<OperationStatus>();
@@ -155,9 +102,8 @@ export function App() {
   const settings = useMemo<SheetSettings | undefined>(() => (
     validOffset(offsetXmm) && validOffset(offsetYmm) ? { layout, startSlot, offsetXmm, offsetYmm } : undefined
   ), [layout, startSlot, offsetXmm, offsetYmm]);
-  const importing = activity === 'import';
-  const previewRequest = useMemo<PreviewRequest>(() => ({ token: Symbol(), labels, settings, importing }), [labels, settings, importing]);
-  const sheets = sheetCount(labels.length, startSlot);
+  const { labels, positions } = queue;
+  const sheets = positionSheetCount(positions);
   const exportDisabled = Boolean(activity) || labels.length === 0 || !settings;
 
   useEffect(() => {
@@ -193,22 +139,49 @@ export function App() {
 
   function changeQueue(index: number, action: QueueAction) {
     if (activityLock.current) return;
-    const next = [...labels];
-    const destination = action === 'remove' ? index : index + (action === 'up' ? -1 : 1);
-    if (destination < 0 || destination >= next.length) return;
-    const [label] = next.splice(index, 1);
-    if (action !== 'remove') next.splice(destination, 0, label);
-    focusRequest.current = { index: destination, action };
-    setLabels(next);
+    const next = editQueue(queue, index, action);
+    if (next === queue) return;
+    if (action === 'remove') {
+      if (selectedCode === labels[index].trackingCode) setSelectedCode(undefined);
+      setPageIndex(Math.min(pageIndex, Math.max(0, positionSheetCount(next.positions) - 1)));
+    }
+    focusRequest.current = { index: action === 'remove' ? index : index + (action === 'up' ? -1 : 1), action };
+    setQueue(next);
     setExportStatus(undefined);
   }
 
   function clearQueue() {
     if (activityLock.current) return;
     focusRequest.current = { index: 0, action: 'remove' };
-    setLabels([]);
+    setQueue(EMPTY_QUEUE);
+    setSelectedCode(undefined);
+    setPageIndex(0);
     setWarnings([]);
     setImportStatus(undefined);
+    setExportStatus(undefined);
+  }
+
+  function arrangeQueue(firstSlot: SheetSettings['startSlot']) {
+    if (activityLock.current) return;
+    setStartSlot(firstSlot);
+    setQueue({ labels, positions: resolvePositions(labels.length, firstSlot) });
+    setSelectedCode(undefined);
+    setPageIndex(0);
+    setExportStatus(undefined);
+  }
+
+  function choosePosition(position: number) {
+    if (activityLock.current) return;
+    const occupant = labels[positions.indexOf(position)];
+    if (!selectedCode || selectedCode === occupant?.trackingCode) {
+      setSelectedCode(selectedCode ? undefined : occupant?.trackingCode);
+      return;
+    }
+    const sourceIndex = labels.findIndex(({ trackingCode }) => trackingCode === selectedCode);
+    const next = moveToPosition(positions, sourceIndex, position);
+    setQueue({ labels, positions: next });
+    setPageIndex(Math.min(pageIndex, positionSheetCount(next) - 1));
+    setSelectedCode(undefined);
     setExportStatus(undefined);
   }
 
@@ -222,7 +195,7 @@ export function App() {
 
     let added = 0;
     let duplicateCount = 0;
-    const workingQueue = [...labels];
+    let workingQueue = queue;
     const batch = files.slice(0, MAX_FILES);
     const warn = (notices: string[]) => {
       if (notices.length > 0) setWarnings((previous) => [...previous, ...notices]);
@@ -253,11 +226,12 @@ export function App() {
             });
           });
           const notices = result.warnings.map((warning) => `${file.name} — ${warning}`);
-          const before = workingQueue.length;
-          const { duplicates, limited } = addUniqueLabels(workingQueue, result.labels);
-          if (workingQueue.length > before) {
-            added += workingQueue.length - before;
-            setLabels([...workingQueue]);
+          const before = workingQueue.labels.length;
+          const { queue: next, duplicates, limited } = appendQueue(workingQueue, result.labels, startSlot);
+          if (next !== workingQueue) {
+            workingQueue = next;
+            added += next.labels.length - before;
+            setQueue(next);
           }
           duplicateCount += duplicates.length;
           for (const label of duplicates) {
@@ -265,7 +239,7 @@ export function App() {
           }
           if (limited.length > 0) {
             const omitted = limited.length === 1 ? '1 etiqueta ficou de fora' : `${limited.length} etiquetas ficaram de fora`;
-            notices.push(`${file.name} — ${omitted}. Limite da fila de ${MAX_QUEUE_LABELS} etiquetas ou ${MAX_QUEUE_MIB} MiB em PDFs de origem.`);
+            notices.push(`${file.name} — ${omitted}. Limite de posições na folha, de ${MAX_QUEUE_LABELS} etiquetas ou de ${MAX_QUEUE_MIB} MiB em PDFs de origem.`);
           }
           warn(notices);
         } catch (error) {
@@ -307,7 +281,7 @@ export function App() {
         ? await makeCalibrationPdf(settings)
         : await exportLabels(labels, settings, ({ current, total, message }) => {
           setExportStatus({ message: message || 'A preparar o PDF…', fraction: progressFraction(current, total) });
-        });
+        }, positions);
       if (popup?.closed) {
         setExportStatus({ message: 'O separador foi fechado durante a preparação. Abra-o novamente ou descarregue o PDF.', isError: true });
         return;
@@ -403,10 +377,11 @@ export function App() {
               </ul>
             </details>}
             {labels.length === 0 ? <p className="mt-3 text-sm text-muted">As etiquetas importadas aparecem aqui.</p> : (
-              <ol ref={queueList} aria-label="Ordem de impressão" className="-mx-1 mt-2 grid max-h-[22rem] gap-1.5 overflow-auto p-1">
+              <ol ref={queueList} aria-label="Ordem da fila" className="-mx-1 mt-2 grid max-h-[22rem] gap-1.5 overflow-auto p-1">
                 {labels.map((label, index) => <li key={label.trackingCode} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-lg border border-line bg-[#f8fbfa] py-1.5 pr-2 pl-2.5">
                   <div className="wrap-anywhere">
                     <p className="text-sm font-bold tabular-nums">{label.trackingCode}</p>
+                    <p className="text-sm text-muted">Folha {Math.floor(positions[index] / POSITIONS_PER_SHEET) + 1} · Posição {positions[index] % POSITIONS_PER_SHEET + 1}</p>
                     <p className="text-sm text-muted">{label.fileName} · p. {label.pageIndex + 1}</p>
                   </div>
                   <div className="flex items-center gap-1">
@@ -430,7 +405,7 @@ export function App() {
 
           <section className="panel" aria-labelledby="settings-title">
             <h2 id="settings-title" className="mb-4">Configuração da folha</h2>
-            <fieldset disabled={activity === 'export'} onChange={() => setExportStatus(undefined)}>
+            <fieldset disabled={Boolean(activity)} onChange={() => setExportStatus(undefined)}>
               <legend className="sr-only">Configuração da folha</legend>
               <div className="grid grid-cols-1 gap-3 min-[26rem]:grid-cols-2">
                 <label className="field">Formato da etiqueta
@@ -439,8 +414,8 @@ export function App() {
                     <option value="wide">Largo — experimental</option>
                   </select>
                 </label>
-                <label className="field">Primeira posição
-                  <select value={startSlot} onChange={(event) => setStartSlot(event.target.value === '2' ? 2 : event.target.value === '1' ? 1 : 0)}>
+                <label className="field">Início da disposição automática
+                  <select value={startSlot} onChange={(event) => arrangeQueue(event.target.value === '2' ? 2 : event.target.value === '1' ? 1 : 0)}>
                     <option value="0">1 · Em cima</option>
                     <option value="1">2 · Ao centro</option>
                     <option value="2">3 · Em baixo</option>
@@ -463,10 +438,13 @@ export function App() {
 
         <section className="panel" aria-labelledby="preview-title">
           <div className="mb-4 flex flex-wrap items-start justify-between gap-2.5">
-            <div><h2 id="preview-title">Pré-visualização</h2><p className="mt-0.5 text-sm text-muted">{sheets > 1 ? `Folha 1 de ${sheets} · A4` : 'Primeira folha A4'}</p></div>
-            <span className="rounded-md bg-[#edf3f3] px-2 py-1 text-sm whitespace-nowrap text-[#31535c]">210 × 297 mm</span>
+            <h2 id="preview-title">Pré-visualização</h2>
+            <span className="rounded-md bg-[#edf3f3] px-2 py-1 text-sm whitespace-nowrap text-[#31535c]">A4 · 210 × 297 mm</span>
           </div>
-          <Paper request={previewRequest} />
+          <SheetPreview queue={queue} settings={settings} pageIndex={pageIndex} sheetCount={sheets} selectedCode={selectedCode}
+            importing={activity === 'import'} disabled={Boolean(activity)} onPageChange={setPageIndex} onPositionClick={choosePosition}
+            onCancel={() => setSelectedCode(undefined)} onArrange={() => arrangeQueue(startSlot)} />
+          <p className="mt-3 mb-2 text-sm text-muted">Imprima a partir do PDF exportado. O texto e o código de barras mantêm a qualidade do ficheiro original, sem conversão para JPEG.</p>
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" className="control flex-[1_1_12rem] border-transparent bg-teal text-white enabled:hover:bg-teal-dark" disabled={exportDisabled} onClick={() => void prepareExport('download')}>Descarregar PDF</button>
             <button type="button" className="control control-secondary flex-[1_1_12rem]" disabled={exportDisabled} onClick={() => void prepareExport('print')}>Abrir PDF para imprimir</button>

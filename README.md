@@ -6,8 +6,10 @@ Ferramenta em TypeScript, React e Tailwind CSS para preparar lotes de etiquetas 
 
 1. Adicione ou arraste os PDFs de transporte emitidos pelos CTT.
 2. Confira a lista, os avisos e a pré-visualização. Pode remover ou reordenar etiquetas.
-3. Escolha a primeira posição livre da folha: superior, central ou inferior. As posições anteriores ficam vazias apenas na primeira folha.
-4. Descarregue o PDF ou abra-o para imprimir.
+3. Em **Início da disposição automática**, escolha a primeira posição livre da folha: superior, central ou inferior. As posições anteriores ficam vazias apenas na primeira folha.
+4. Na pré-visualização, clique na etiqueta que pretende mover e depois no retângulo de destino. Uma posição vazia recebe a etiqueta; uma posição ocupada troca as duas etiquetas. Também pode usar Tab e Enter no teclado. Com duas etiquetas, pode deixar o retângulo central vazio.
+5. Navegue entre as folhas para conferir a disposição. As posições vazias escolhidas permanecem vazias no PDF. Remover uma etiqueta mantém as posições das restantes; novos PDFs são colocados depois da última posição ocupada. Alterar o início ou clicar em **Dispor automaticamente** volta a organizar a fila consecutivamente.
+6. Descarregue o PDF ou abra-o para imprimir. Escolha uma página por folha e uma cópia: o PDF já contém até três encomendas diferentes em cada página A4.
 
 Os códigos repetidos são detetados, para evitar adicionar a mesma encomenda duas vezes. PDFs ou páginas não reconhecidos são apresentados nos avisos; não são impressos silenciosamente.
 
@@ -16,6 +18,12 @@ Os códigos repetidos são detetados, para evitar adicionar a mesma encomenda du
 Use papel A4, orientação vertical e **tamanho real / 100%**. Desative ajustar à página e impressão sem margens. Primeiro imprima a folha de calibração em papel normal: a régua deve medir 100 mm. Compare as divisões com a folha autocolante.
 
 Os ajustes permitem deslocar o conteúdo até 2 mm em cada direção. Valores positivos movem para a direita e para baixo. Uma escala errada não se corrige apenas deslocando a impressão. A ferramenta não controla o driver da Epson e não envia trabalhos para a impressora automaticamente.
+
+## Qualidade
+
+A exportação incorpora os elementos do PDF original: o texto, as fontes, os códigos de barras e as imagens existentes. As etiquetas não são convertidas para JPG, capturas de ecrã ou uma imagem de impressão com DPI fixo. Os elementos vetoriais mantêm-se vetoriais e as imagens de origem não são reamostradas.
+
+A pré-visualização usa uma imagem de maior resolução apenas para o ecrã. Essa imagem nunca é usada para gerar o PDF final. Para imprimir, use **Descarregar PDF** ou **Abrir PDF para imprimir**, conservando a escala de 100%. A ferramenta preserva a qualidade disponível no original; a nitidez física também depende da impressora, da tinta, do papel e das opções do controlador.
 
 ## Formatos
 

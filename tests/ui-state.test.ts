@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addUniqueLabels, sheetCount, validOffset } from '../src/ui-state.js';
+import { addUniqueLabels, appendQueue, editQueue, validOffset } from '../src/ui-state.js';
 import type { LabelItem } from '../src/types.js';
 
 const label = (id: string, trackingCode: string): LabelItem => ({
@@ -38,12 +38,53 @@ test('shares the file byte quota across labels and preserves the existing queue 
   assert.deepEqual(limited, [otherFile, fourth]);
 });
 
-test('counts remaining slots and returns zero sheets for an empty queue', () => {
-  assert.equal(sheetCount(0, 2), 0);
-  assert.equal(sheetCount(3, 0), 1);
-  assert.equal(sheetCount(2, 1), 1);
-  assert.equal(sheetCount(2, 2), 2);
-  assert.equal(sheetCount(5, 2), 3);
+test('appends new labels after the highest occupied position without filling gaps', () => {
+  const first = label('1', 'A');
+  const second = label('2', 'B');
+  const third = label('3', 'C');
+  const previous = { labels: [first, second], positions: [5, 0] };
+
+  const { queue, duplicates } = appendQueue(previous, [first, third], 1);
+
+  assert.deepEqual(queue, { labels: [first, second, third], positions: [5, 0, 6] });
+  assert.deepEqual(duplicates, [first]);
+  assert.deepEqual(previous, { labels: [first, second], positions: [5, 0] });
+});
+
+test('starts import at the chosen position when the queue is empty', () => {
+  const first = label('1', 'A');
+  const { queue } = appendQueue({ labels: [], positions: [] }, [first], 2);
+  assert.deepEqual(queue, { labels: [first], positions: [2] });
+});
+
+test('reports incoming labels beyond the last possible slot without changing the existing arrangement', () => {
+  const first = label('1', 'A');
+  const second = label('2', 'B');
+  const previous = { labels: [first], positions: [2999] };
+
+  const { queue, limited } = appendQueue(previous, [second], 0);
+
+  assert.deepEqual(queue, previous);
+  assert.deepEqual(limited, [second]);
+});
+
+test('removing a label leaves the other labels in their assigned slots', () => {
+  const first = label('1', 'A');
+  const second = label('2', 'B');
+  const third = label('3', 'C');
+
+  const queue = editQueue({ labels: [first, second, third], positions: [3, 0, 5] }, 1, 'remove');
+
+  assert.deepEqual(queue, { labels: [first, third], positions: [3, 5] });
+});
+
+test('reordering the queue swaps labels while keeping the occupied slots', () => {
+  const first = label('1', 'A');
+  const second = label('2', 'B');
+
+  const queue = editQueue({ labels: [first, second], positions: [5, 0] }, 1, 'up');
+
+  assert.deepEqual(queue, { labels: [second, first], positions: [5, 0] });
 });
 
 test('permits offsets in range at tenths of a millimeter', () => {

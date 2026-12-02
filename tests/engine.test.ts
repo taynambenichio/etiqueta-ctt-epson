@@ -4,7 +4,7 @@ import {
   PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, StandardFonts,
   concatTransformationMatrix, decodePDFRawStream, popGraphicsState, pushGraphicsState,
 } from 'pdf-lib';
-import { exportLabels, inspectPdf, makeCalibrationPdf } from '../src/pdf-engine';
+import { exportLabels, inspectPdf, makeCalibrationPdf, renderPreview } from '../src/pdf-engine';
 import { DEFAULT_SETTINGS, type LabelItem } from '../src/types';
 
 async function labelsFixture(...codes: string[]): Promise<LabelItem[]> {
@@ -50,6 +50,16 @@ function getEmbeddedForm(pdf: PDFDocument, pageIndex: number, name: string): PDF
   return embeddedForm;
 }
 
+function drawnTrackingCodes(pdf: PDFDocument, pageIndex: number): Array<[number, string]> {
+  return pageDraws(pdf, pageIndex).map(({ y, name }) => {
+    const form = getEmbeddedForm(pdf, pageIndex, name);
+    const content = Buffer.from(decodePDFRawStream(form).decode()).toString('ascii');
+    const encodedCode = content.match(/<([\dA-F]{26})> Tj/)?.[1];
+    assert.ok(encodedCode);
+    return [Math.round(y), Buffer.from(encodedCode, 'hex').toString('ascii')];
+  });
+}
+
 test('reserves the first two slots, then fills the following A4 sheet without a trailing blank', async () => {
   const labels = await labelsFixture('AA000000001PT', 'AA000000002PT', 'AA000000003PT', 'AA000000004PT');
   const result = await exportLabels(labels, { ...DEFAULT_SETTINGS, startSlot: 2 });
@@ -62,6 +72,78 @@ test('reserves the first two slots, then fills the following A4 sheet without a 
   }
   assert.deepEqual(pageDraws(pdf, 0).map(({ y }) => Math.round(y)), [9]);
   assert.deepEqual(pageDraws(pdf, 1).map(({ y }) => Math.round(y)), [570, 289, 9]);
+});
+
+test('places one original label at the bottom with its source font and identical scale', async () => {
+  const source = await PDFDocument.create();
+  const sourcePage = source.addPage([595.28, 841.89]);
+  sourcePage.drawText('AA000000001PT', { x: 225, y: 680, size: 12, font: await source.embedFont(StandardFonts.Courier) });
+  const sourceImage = await source.embedPng('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jCrsAAAAASUVORK5CYII=');
+  sourcePage.drawImage(sourceImage, { x: 260, y: 735, width: 20, height: 20 });
+  const labels = [{
+    id: 'AA000000001PT', pageIndex: 0, trackingCode: 'AA000000001PT',
+    fileName: 'fixture.pdf', sourceBytes: await source.save(),
+  }];
+  const consecutive = await PDFDocument.load(await exportLabels(labels, DEFAULT_SETTINGS));
+  const placed = await PDFDocument.load(await exportLabels(labels, DEFAULT_SETTINGS, undefined, [2]));
+
+  assert.equal(placed.getPageCount(), 1);
+  assert.deepEqual(drawnTrackingCodes(placed, 0), [[9, 'AA000000001PT']]);
+  const [reference] = pageDraws(consecutive, 0);
+  const [draw] = pageDraws(placed, 0);
+  assert.equal(draw.x, reference.x);
+  assert.equal(draw.scaleX, reference.scaleX);
+  assert.equal(draw.scaleY, reference.scaleY);
+
+  const form = getEmbeddedForm(placed, 0, draw.name);
+  const resources = form.dict.lookup(PDFName.of('Resources'), PDFDict);
+  const fonts = resources.lookup(PDFName.of('Font'), PDFDict);
+  const font = fonts.lookup(fonts.keys()[0], PDFDict);
+  assert.equal(font.lookup(PDFName.of('BaseFont'), PDFName).decodeText(), 'Courier');
+  const sourceXObjects = sourcePage.node.Resources()?.lookup(PDFName.of('XObject'), PDFDict);
+  const formXObjects = resources.lookup(PDFName.of('XObject'), PDFDict);
+  assert.ok(sourceXObjects);
+  const originalImage = sourceXObjects.lookup(sourceXObjects.keys()[0]);
+  const exportedImage = formXObjects.lookup(formXObjects.keys()[0]);
+  assert.ok(originalImage instanceof PDFRawStream && exportedImage instanceof PDFRawStream);
+  assert.deepEqual(exportedImage.getContents(), originalImage.getContents());
+});
+
+test('places two labels in the top and bottom positions with the middle blank', async () => {
+  const labels = await labelsFixture('AA000000001PT', 'AA000000002PT');
+  const pdf = await PDFDocument.load(await exportLabels(labels, DEFAULT_SETTINGS, undefined, [0, 2]));
+
+  assert.equal(pdf.getPageCount(), 1);
+  assert.deepEqual(drawnTrackingCodes(pdf, 0), [[570, 'AA000000001PT'], [9, 'AA000000002PT']]);
+});
+
+test('exports nonconsecutive queue positions once, retaining entirely blank intermediate sheets', async () => {
+  const labels = await labelsFixture('AA000000001PT', 'AA000000002PT', 'AA000000003PT', 'AA000000004PT');
+  const pdf = await PDFDocument.load(await exportLabels(labels, DEFAULT_SETTINGS, undefined, [5, 0, 9, 3]));
+
+  assert.equal(pdf.getPageCount(), 4);
+  assert.deepEqual(drawnTrackingCodes(pdf, 0), [[570, 'AA000000002PT']]);
+  assert.deepEqual(drawnTrackingCodes(pdf, 1).sort(([y1], [y2]) => y2 - y1), [
+    [570, 'AA000000004PT'], [9, 'AA000000001PT'],
+  ]);
+  assert.equal(pdf.getPage(2).node.Contents(), undefined);
+  assert.deepEqual(drawnTrackingCodes(pdf, 3), [[570, 'AA000000003PT']]);
+});
+
+test('rejects conflicting and out-of-range export positions before reporting progress', async () => {
+  const labels = await labelsFixture('AA000000001PT', 'AA000000002PT');
+  let processedLabels = 0;
+  for (const positions of [[0], [1, 1], [-1, 0], [0, 3000]]) {
+    await assert.rejects(exportLabels(labels, DEFAULT_SETTINGS, () => { processedLabels += 1; }, positions), /posiç/i);
+  }
+  assert.equal(processedLabels, 0);
+});
+
+test('rejects preview page indexes outside the placement sheet range', async () => {
+  const labels = await labelsFixture('AA000000001PT');
+  for (const pageIndex of [-1, 0.5, 2]) {
+    await assert.rejects(renderPreview(labels, DEFAULT_SETTINGS, { slotIndices: [5], pageIndex }), /página/i);
+  }
 });
 
 test('positive right and down offsets keep the same proportional original label crop', async () => {

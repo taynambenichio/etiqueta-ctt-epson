@@ -2,6 +2,7 @@ import {
   PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, PrintScaling, StandardFonts, rgb, type PDFPage,
 } from 'pdf-lib';
 import type { PDFPageProxy } from 'pdfjs-dist';
+import { POSITIONS_PER_SHEET, positionSheetCount, resolvePositions } from './placement';
 import type { ImportResult, LabelItem, ProgressCallback, SheetSettings } from './types';
 
 const pointsPerMm = 72 / 25.4;
@@ -204,10 +205,10 @@ async function identifyPage(page: PDFPageProxy): Promise<string | undefined> {
   return trackingCodes.length === 1 ? trackingCodes[0] : undefined;
 }
 
-async function paintPage(pdfJs: PdfJs, page: PDFPageProxy, scale: number): Promise<string> {
+async function paintPage(pdfJs: PdfJs, page: PDFPageProxy, pixelWidth: number): Promise<string> {
   const canvas = document.createElement('canvas');
-  const viewport = page.getViewport({ scale });
-  canvas.width = Math.ceil(viewport.width);
+  const viewport = page.getViewport({ scale: pixelWidth / a4Width });
+  canvas.width = pixelWidth;
   canvas.height = Math.ceil(viewport.height);
   await page.render({
     canvas, viewport, background: '#ffffff', annotationMode: pdfJs.AnnotationMode.DISABLE,
@@ -285,9 +286,9 @@ function sourceBounds(crop: Crop, height: number) {
   return { left: crop.left, bottom: height - crop.bottom, right: crop.right, top: height - crop.top };
 }
 
-async function drawLabel(output: PDFDocument, page: PDFPage, sourcePage: PDFPage, slotTop: number, settings: SheetSettings) {
+async function drawLabel(output: PDFDocument, page: PDFPage, sourcePage: PDFPage, slot: number, settings: SheetSettings) {
   const x = mm(settings.offsetXmm);
-  const top = slotTop - mm(settings.offsetYmm);
+  const top = a4Height - slot * slotHeight - mm(settings.offsetYmm);
   const sourceHeight = sourcePage.getHeight();
   if (settings.layout === 'original') {
     const cropped = await output.embedPage(sourcePage, sourceBounds(originalCrop, sourceHeight));
@@ -323,58 +324,100 @@ async function drawLabel(output: PDFDocument, page: PDFPage, sourcePage: PDFPage
   }
 }
 
-export async function exportLabels(
-  labels: readonly LabelItem[],
-  settings: SheetSettings,
-  onProgress?: ProgressCallback,
-): Promise<Uint8Array> {
-  validateSettings(settings);
-  if (labels.length === 0) throw new Error('Adicione pelo menos uma etiqueta.');
+function validateTrackingCodes(labels: Iterable<LabelItem>): void {
   const trackingCodes = new Set<string>();
   for (const label of labels) {
     if (!trackingPattern.test(label.trackingCode)) throw new Error('Foi encontrado um código de envio inválido.');
     if (trackingCodes.has(label.trackingCode)) throw new Error(`O código ${label.trackingCode} está repetido.`);
     trackingCodes.add(label.trackingCode);
   }
+}
+
+async function loadLabelPage(label: LabelItem, sources: Map<Uint8Array, PDFDocument>): Promise<PDFPage> {
+  let source = sources.get(label.sourceBytes);
+  if (!source) {
+    try {
+      source = await PDFDocument.load(label.sourceBytes, { updateMetadata: false });
+    } catch {
+      throw new Error(`«${label.fileName}»: o PDF está protegido ou não pode ser exportado.`);
+    }
+    sources.set(label.sourceBytes, source);
+  }
+
+  const sourcePage = source.getPages()[label.pageIndex];
+  if (!sourcePage || !hasSourcePageBoxes(sourcePage)) {
+    throw new Error(`«${label.fileName}»: a página do rótulo não pode ser exportada.`);
+  }
+  return sourcePage;
+}
+
+export async function exportLabels(
+  labels: readonly LabelItem[],
+  settings: SheetSettings,
+  onProgress?: ProgressCallback,
+  slotIndices?: readonly number[],
+): Promise<Uint8Array> {
+  validateSettings(settings);
+  if (labels.length === 0) throw new Error('Adicione pelo menos uma etiqueta.');
+  const positions = resolvePositions(labels.length, settings.startSlot, slotIndices);
+  validateTrackingCodes(labels);
 
   const output = await PDFDocument.create();
   setPrintProperties(output, 'Etiquetas de envio');
+  const sheetCount = positionSheetCount(positions);
+  const pages = Array.from({ length: sheetCount }, () => output.addPage([a4Width, a4Height]));
   const sources = new Map<Uint8Array, PDFDocument>();
   for (const [index, label] of labels.entries()) {
     onProgress?.({ current: index + 1, total: labels.length, message: `A preparar a etiqueta ${index + 1} de ${labels.length}…` });
-    let source = sources.get(label.sourceBytes);
-    if (!source) {
-      try {
-        source = await PDFDocument.load(label.sourceBytes, { updateMetadata: false });
-      } catch {
-        throw new Error(`«${label.fileName}»: o PDF está protegido ou não pode ser exportado.`);
-      }
-      sources.set(label.sourceBytes, source);
-    }
-
-    const sourcePage = source.getPages()[label.pageIndex];
-    if (!sourcePage || !hasSourcePageBoxes(sourcePage)) {
-      throw new Error(`«${label.fileName}»: a página do rótulo não pode ser exportada.`);
-    }
-
-    const position = index + settings.startSlot;
-    const pageIndex = Math.floor(position / 3);
-    const slot = position % 3;
-    const page = pageIndex === output.getPageCount() ? output.addPage([a4Width, a4Height]) : output.getPage(pageIndex);
-    await drawLabel(output, page, sourcePage, a4Height - slot * slotHeight, settings);
+    const position = positions[index];
+    const page = pages[Math.floor(position / POSITIONS_PER_SHEET)];
+    const sourcePage = await loadLabelPage(label, sources);
+    await drawLabel(output, page, sourcePage, position % POSITIONS_PER_SHEET, settings);
   }
   return output.save();
 }
 
-export async function renderPreview(labels: readonly LabelItem[], settings: SheetSettings): Promise<string> {
+interface PreviewOptions {
+  slotIndices?: readonly number[];
+  pageIndex?: number;
+  pixelWidth?: number;
+}
+
+export async function renderPreview(
+  labels: readonly LabelItem[],
+  settings: SheetSettings,
+  { slotIndices, pageIndex = 0, pixelWidth = 1600 }: PreviewOptions = {},
+): Promise<string> {
   validateSettings(settings);
-  const bytes = await exportLabels(labels.slice(0, 3 - settings.startSlot), settings);
+  if (labels.length === 0) throw new Error('Adicione pelo menos uma etiqueta.');
+  const positions = resolvePositions(labels.length, settings.startSlot, slotIndices);
+  if (!Number.isInteger(pageIndex) || pageIndex < 0 || pageIndex >= positionSheetCount(positions)) {
+    throw new Error('Escolha uma página válida para pré-visualizar.');
+  }
+
+  const firstPosition = pageIndex * POSITIONS_PER_SHEET;
+  const selected: Array<{ label: LabelItem; slot: number }> = [];
+  for (const [index, position] of positions.entries()) {
+    const slot = position - firstPosition;
+    if (slot >= 0 && slot < POSITIONS_PER_SHEET) selected.push({ label: labels[index], slot });
+  }
+  validateTrackingCodes(selected.map(({ label }) => label));
+
+  const output = await PDFDocument.create();
+  const sheet = output.addPage([a4Width, a4Height]);
+  const sources = new Map<Uint8Array, PDFDocument>();
+  for (const { label, slot } of selected) {
+    await drawLabel(output, sheet, await loadLabelPage(label, sources), slot, settings);
+  }
+
+  const bytes = await output.save();
   const pdfJs = await getPdfJs();
   const task = openPdf(pdfJs, bytes);
   try {
     const pdf = await task.promise;
     const page = await pdf.getPage(1);
-    return await paintPage(pdfJs, page, 680 / a4Width);
+    const width = Number.isFinite(pixelWidth) ? Math.min(2400, Math.max(320, Math.round(pixelWidth))) : 1600;
+    return await paintPage(pdfJs, page, width);
   } finally {
     await task.destroy();
   }
